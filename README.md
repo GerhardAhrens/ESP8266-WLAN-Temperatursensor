@@ -14,4 +14,5 @@ Dieses Demo dient zum ersten bekannt machen mit der Familie der ESP32 Controller
 <img src="Controler_Aufbau_C.jpg" style="width:500px;"/>
 
 ## Daten über die Webseite abrufen
+<img src="WebSite.png" style="width:500px;"/>
 
