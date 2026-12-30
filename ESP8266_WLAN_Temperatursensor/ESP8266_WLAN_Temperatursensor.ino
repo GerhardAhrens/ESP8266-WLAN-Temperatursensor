@@ -58,6 +58,9 @@ const char* HOSTNAME = "esp8266-temp01";
 constexpr char DEFAULT_MODULE_TITLE[] = "HOME Temperaturmodul";
 constexpr size_t MAX_TITLE_LENGTH = 80;
 
+// Angezeigte Firmware-/Sketch-Version.
+const char* VERSION = "1.0.2026.1";
+
 // -----------------------------------------------------------------------------
 // DS18B20
 // D2 entspricht beim ESP8266 GPIO4.
@@ -76,8 +79,8 @@ DallasTemperature sensors(&oneWire);
 ESP8266WebServer server(80);
 
 constexpr unsigned long MEASUREMENT_INTERVAL_MS = 5000;
-constexpr unsigned long CONVERSION_TIME_MS = 750;  // DS18B20 bei 12 Bit
-constexpr unsigned long WIFI_RETRY_INTERVAL_MS = 15000;
+constexpr unsigned long CONVERSION_TIME_MS      = 750;   // DS18B20 bei 12 Bit
+constexpr unsigned long WIFI_RETRY_INTERVAL_MS  = 15000;
 constexpr unsigned long CLOCK_PRINT_INTERVAL_MS = 60000;
 
 // Deutschland: MEZ (UTC+1), MESZ (UTC+2), automatische Sommerzeit.
@@ -140,7 +143,8 @@ void processTemperatureConversion() {
 // Datum und Uhrzeit (NTP)
 // -----------------------------------------------------------------------------
 
-bool getFormattedDateTime(char* dateBuffer, size_t dateSize, char* timeBuffer, size_t timeSize) {
+bool getFormattedDateTime(char* dateBuffer, size_t dateSize,
+                          char* timeBuffer, size_t timeSize) {
   const time_t now = time(nullptr);
 
   // Ein plausibles Datum liegt nach dem Jahr 2023.
@@ -153,10 +157,11 @@ bool getFormattedDateTime(char* dateBuffer, size_t dateSize, char* timeBuffer, s
     return false;
   }
 
-  /* Datum: Tag.Monat.Jahr (d.m.y)*/
+ /* Datum: Tag.Monat.Jahr (%d.%m.%Y)*/
   strftime(dateBuffer, dateSize, "%d.%m.%Y", &localTimeInfo);
-  /* Uhrzeit: Stunde24:Minute:Sekunde (H:M:S)*/
+  /* Uhrzeit: Stunde24:Minute:Sekunde (%H:%M:%S)*/
   strftime(timeBuffer, timeSize, "%H:%M", &localTimeInfo);
+  
   return true;
 }
 
@@ -164,11 +169,13 @@ void printClockIfDue() {
   char dateBuffer[11] = {};
   char timeBuffer[9] = {};
 
-  if (!getFormattedDateTime(dateBuffer, sizeof(dateBuffer), timeBuffer, sizeof(timeBuffer))) {
+  if (!getFormattedDateTime(dateBuffer, sizeof(dateBuffer),
+                            timeBuffer, sizeof(timeBuffer))) {
     return;
   }
 
-  if (!clockWasPrinted || millis() - lastClockPrintAt >= CLOCK_PRINT_INTERVAL_MS) {
+  if (!clockWasPrinted ||
+      millis() - lastClockPrintAt >= CLOCK_PRINT_INTERVAL_MS) {
     Serial.print(F("Datum: "));
     Serial.print(dateBuffer);
     Serial.print(F(" | Uhrzeit: "));
@@ -198,14 +205,14 @@ void startWiFi() {
 
 const char* getWiFiStatusText(wl_status_t status) {
   switch (status) {
-    case WL_CONNECTED: return "Verbunden";
-    case WL_NO_SSID_AVAIL: return "SSID nicht gefunden";
-    case WL_CONNECT_FAILED: return "Verbindung fehlgeschlagen (Passwort pruefen)";
-    case WL_IDLE_STATUS: return "WLAN im Leerlauf / Verbindung wird aufgebaut";
-    case WL_DISCONNECTED: return "Nicht verbunden";
-    case WL_SCAN_COMPLETED: return "WLAN-Suche abgeschlossen";
+    case WL_CONNECTED:       return "Verbunden";
+    case WL_NO_SSID_AVAIL:   return "SSID nicht gefunden";
+    case WL_CONNECT_FAILED:  return "Verbindung fehlgeschlagen (Passwort pruefen)";
+    case WL_IDLE_STATUS:     return "WLAN im Leerlauf / Verbindung wird aufgebaut";
+    case WL_DISCONNECTED:    return "Nicht verbunden";
+    case WL_SCAN_COMPLETED:  return "WLAN-Suche abgeschlossen";
     case WL_CONNECTION_LOST: return "Verbindung verloren";
-    default: return "Unbekannter WLAN-Status";
+    default:                 return "Unbekannter WLAN-Status";
   }
 }
 
@@ -277,21 +284,18 @@ void maintainWiFi() {
 
 String escapeHtml(const char* value) {
   String escaped;
-  if (value == nullptr) {
-    return escaped;
-  }
+  if (value == nullptr) return escaped;
 
   for (const char* p = value; *p != '\0'; ++p) {
     switch (*p) {
-      case '&': escaped += F("&amp;"); break;
-      case '<': escaped += F("&lt;"); break;
-      case '>': escaped += F("&gt;"); break;
+      case '&':  escaped += F("&amp;");  break;
+      case '<':  escaped += F("&lt;");   break;
+      case '>':  escaped += F("&gt;");   break;
       case '\"': escaped += F("&quot;"); break;
-      case '\'': escaped += F("&#39;"); break;
-      default: escaped += *p; break;
+      case '\'': escaped += F("&#39;");  break;
+      default:   escaped += *p;          break;
     }
   }
-
   return escaped;
 }
 
@@ -321,6 +325,7 @@ void handleRoot() {
     ".card{max-width:420px;margin:auto;background:#fff;border-radius:16px;padding:26px 18px;box-shadow:0 3px 16px #0002}"
     ".temp{font-size:clamp(42px,12vw,64px);font-weight:bold;color:#1685cc;margin:28px 0}"
     ".status{color:#555;font-size:15px}.datetime{margin-top:18px;color:#444;font-size:16px;line-height:1.7}"
+    ".info{font-size:16px;color:#555;margin:8px 0 0}"
     "</style>"
     "<script>"
     "async function updateTemperature(){"
@@ -334,7 +339,8 @@ void handleRoot() {
     "}catch(e){document.getElementById('status').textContent='Verbindungsfehler';}}"
     "window.addEventListener('load',()=>{updateTemperature();setInterval(updateTemperature,5000);});"
     "</script></head><body><main class='card'>"
-    "<h1>");
+    "<h1>"
+  );
 
   html += escapeHtml(requestedTitle.c_str());
 
@@ -343,11 +349,18 @@ void handleRoot() {
     "<div class='temp' id='temp'>-- °C</div>"
     "<div class='status' id='status'>Initialisierung ...</div>"
     "<div class='datetime'>"
-    "<div>Datum: <strong id='date'>--.--.----</strong></div>"
-    "<div>Uhrzeit: <strong id='clock'>--:--:--</strong></div>"
+    "<div><strong id='date'>--.--.----</strong> &nbsp; <strong id='clock'>--:--:--</strong></div>"
     "</div>"
-    "<p>DS18B20 · Aktualisierung alle 5 Sekunden</p>"
-    "</main></body></html>");
+    "<p class='info'>DS18B20 · Aktualisierung alle 5 Sekunden</p>"
+    "<p class='info'>Version: "
+  );
+
+  html += escapeHtml(VERSION);
+
+  html += F(
+    "</p>"
+    "</main></body></html>"
+  );
 
   server.send(200, "text/html; charset=utf-8", html);
 }
@@ -355,7 +368,8 @@ void handleRoot() {
 void handleTemperatureApi() {
   char dateBuffer[11] = {};
   char timeBuffer[9] = {};
-  const bool timeSynced = getFormattedDateTime(dateBuffer, sizeof(dateBuffer), timeBuffer, sizeof(timeBuffer));
+  const bool timeSynced = getFormattedDateTime(
+    dateBuffer, sizeof(dateBuffer), timeBuffer, sizeof(timeBuffer));
 
   String json;
   json.reserve(180);
@@ -405,14 +419,14 @@ String escapeJson(const String& value) {
         break;
     }
   }
-
   return escaped;
 }
 
 void handleStatusApi() {
   char dateBuffer[11] = {};
   char timeBuffer[9] = {};
-  const bool timeSynced = getFormattedDateTime(dateBuffer, sizeof(dateBuffer), timeBuffer, sizeof(timeBuffer));
+  const bool timeSynced = getFormattedDateTime(
+    dateBuffer, sizeof(dateBuffer), timeBuffer, sizeof(timeBuffer));
 
   const bool wifiConnected = (WiFi.status() == WL_CONNECTED);
   const String ssid = wifiConnected ? escapeJson(WiFi.SSID()) : String();
@@ -424,7 +438,6 @@ void handleStatusApi() {
   json += F("{\"sensor_ok\":");
   json += sensorAvailable ? F("true") : F("false");
   json += F(",\"temperature\":");
-
   if (sensorAvailable) {
     json += String(temperatureC, 2);
   } else {
@@ -434,14 +447,9 @@ void handleStatusApi() {
   json += F(",\"unit\":\"C\",\"time_synced\":");
   json += timeSynced ? F("true") : F("false");
   json += F(",\"date\":\"");
-  if (timeSynced) {
-    json += dateBuffer;
-  }
-
+  if (timeSynced) json += dateBuffer;
   json += F("\",\"time\":\"");
-  if (timeSynced) {
-    json += timeBuffer;
-  }
+  if (timeSynced) json += timeBuffer;
 
   json += F("\",\"wifi_connected\":");
   json += wifiConnected ? F("true") : F("false");
@@ -452,13 +460,11 @@ void handleStatusApi() {
   json += F("\",\"ip\":\"");
   json += ipAddress;
   json += F("\",\"rssi_dbm\":");
-
   if (wifiConnected) {
     json += String(WiFi.RSSI());
   } else {
     json += F("null");
   }
-
   json += F("}");
 
   server.sendHeader("Cache-Control", "no-store");
@@ -466,7 +472,8 @@ void handleStatusApi() {
 }
 
 void handleNotFound() {
-  server.send(404, "text/plain; charset=utf-8", "Nicht gefunden. Aufruf: /, /api/temperature oder /api/status");
+  server.send(404, "text/plain; charset=utf-8",
+              "Nicht gefunden. Aufruf: /, /api/temperature oder /api/status");
 }
 
 // -----------------------------------------------------------------------------
@@ -511,7 +518,8 @@ void loop() {
 
   processTemperatureConversion();
 
-  if (!conversionPending && millis() - lastMeasurementStartedAt >= MEASUREMENT_INTERVAL_MS) {
+  if (!conversionPending &&
+      millis() - lastMeasurementStartedAt >= MEASUREMENT_INTERVAL_MS) {
     startTemperatureConversion();
   }
 
