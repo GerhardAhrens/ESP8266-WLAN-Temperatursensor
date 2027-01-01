@@ -28,7 +28,7 @@
     http://esp8266-temp01/		(Standardtitel: HOME Temperaturmodul)
     http://esp8266-temp01/?title=Keller%20Temperaturmodul
     http://esp8266-temp01/?title=Garten%20Temperatur
-    http://esp8266-temp01/api/temperature
+    http://esp8266-temp01/?title=Keller&offset=3.0
 
   JSON-API Aufruf:
     http://esp8266-temp01/api/temperature
@@ -47,19 +47,18 @@
 #include <time.h>
 
 // -----------------------------------------------------------------------------
-// WLAN-Zugangsdaten anpassen
+// Konfiguration
+// Die persönlichen Werte stehen in config.h und müssen dort nur einmal
+// eingetragen werden. Die Datei sollte nicht in Git eingecheckt werden.
 // -----------------------------------------------------------------------------
 
-const char* WIFI_SSID = "AVM-HOME";
-const char* WIFI_PASSWORD = "life#home#projects#2010";
-const char* HOSTNAME = "esp8266-temp01";
+#include "config.h"
 
 // Standardtitel, wenn in der URL kein gueltiger title-Parameter angegeben ist.
 constexpr char DEFAULT_MODULE_TITLE[] = "HOME Temperaturmodul";
 constexpr size_t MAX_TITLE_LENGTH = 80;
 
-// Angezeigte Firmware-/Sketch-Version.
-const char* VERSION = "1.0.2026.1";
+// Versionsnummer wird in config.h festgelegt.
 
 // -----------------------------------------------------------------------------
 // DS18B20
@@ -94,6 +93,9 @@ bool conversionPending = false;
 bool ipPrinted = false;
 bool timeConfigured = false;
 bool clockWasPrinted = false;
+
+// Zuletzt ueber die Webseiten-URL gesetzter Offset (nur Diagnoseanzeige).
+float activeTemperatureOffset = 0.0f;
 
 unsigned long conversionStartedAt = 0;
 unsigned long lastMeasurementStartedAt = 0;
@@ -157,11 +159,8 @@ bool getFormattedDateTime(char* dateBuffer, size_t dateSize,
     return false;
   }
 
- /* Datum: Tag.Monat.Jahr (%d.%m.%Y)*/
   strftime(dateBuffer, dateSize, "%d.%m.%Y", &localTimeInfo);
-  /* Uhrzeit: Stunde24:Minute:Sekunde (%H:%M:%S)*/
-  strftime(timeBuffer, timeSize, "%H:%M", &localTimeInfo);
-  
+  strftime(timeBuffer, timeSize, "%H:%M:%S", &localTimeInfo);
   return true;
 }
 
@@ -218,6 +217,13 @@ const char* getWiFiStatusText(wl_status_t status) {
 
 void printWiFiDiagnostics() {
   const wl_status_t status = WiFi.status();
+
+  Serial.println(F("System-Diagnose:"));
+  Serial.print(F("  Version: "));
+  Serial.println(VERSION);
+  Serial.print(F("  Temperatur-Offset: "));
+  Serial.print(activeTemperatureOffset, 2);
+  Serial.println(F(" °C"));
 
   Serial.print(F("WLAN-Diagnose: "));
   Serial.println(getWiFiStatusText(status));
@@ -279,6 +285,41 @@ void maintainWiFi() {
 }
 
 // -----------------------------------------------------------------------------
+// URL-Parameter: Temperatur-Offset
+// -----------------------------------------------------------------------------
+
+// Liest "offset" als Dezimalzahl. Fehlt der Parameter oder ist er ungueltig,
+// wird 0.0 °C verwendet. Zur Sicherheit wird der Bereich auf +/-20 °C begrenzt.
+float getTemperatureOffsetFromRequest() {
+  if (!server.hasArg("offset")) {
+    return 0.0f;
+  }
+
+  const String parameter = server.arg("offset");
+
+  if (parameter.length() == 0) {
+    return 0.0f;
+  }
+
+  char* end = nullptr;
+  const float value = strtof(parameter.c_str(), &end);
+
+  if (end == parameter.c_str() ||
+      *end != '\0' ||
+      !isfinite(value) ||
+      value < -20.0f ||
+      value > 20.0f) {
+    return 0.0f;
+  }
+
+  return value;
+}
+
+float getCorrectedTemperature(float offset) {
+  return sensorAvailable ? temperatureC + offset : NAN;
+}
+
+// -----------------------------------------------------------------------------
 // HTTP-Endpunkte
 // -----------------------------------------------------------------------------
 
@@ -301,7 +342,16 @@ String escapeHtml(const char* value) {
 
 void handleRoot() {
   // ESP8266WebServer dekodiert URL-kodierte Parameter automatisch.
-  // Beispiel: /?title=Keller%20Temperaturmodul
+  // Beispiele:
+  // /?title=Keller%20Temperaturmodul
+  // /?title=Keller&offset=2.5
+  const float temperatureOffset = getTemperatureOffsetFromRequest();
+  activeTemperatureOffset = temperatureOffset;
+
+  Serial.print(F("Webseitenaufruf - Temperatur-Offset: "));
+  Serial.print(activeTemperatureOffset, 2);
+  Serial.println(F(" °C"));
+
   String requestedTitle = server.arg("title");
   requestedTitle.trim();
 
@@ -328,8 +378,13 @@ void handleRoot() {
     ".info{font-size:16px;color:#555;margin:8px 0 0}"
     "</style>"
     "<script>"
+    "const temperatureOffset="
+  );
+  html += String(temperatureOffset, 2);
+  html += F(
+    ";"
     "async function updateTemperature(){"
-    "try{const r=await fetch('/api/temperature',{cache:'no-store'});"
+    "try{const r=await fetch('/api/temperature?offset='+temperatureOffset,{cache:'no-store'});"
     "if(!r.ok)throw new Error('HTTP '+r.status);"
     "const d=await r.json();"
     "document.getElementById('temp').textContent=d.sensor_ok?d.temperature.toFixed(2)+' °C':'-- °C';"
@@ -366,6 +421,9 @@ void handleRoot() {
 }
 
 void handleTemperatureApi() {
+  const float temperatureOffset = getTemperatureOffsetFromRequest();
+  const float correctedTemperature = getCorrectedTemperature(temperatureOffset);
+
   char dateBuffer[11] = {};
   char timeBuffer[9] = {};
   const bool timeSynced = getFormattedDateTime(
@@ -379,7 +437,7 @@ void handleTemperatureApi() {
   json += F(",\"temperature\":");
 
   if (sensorAvailable) {
-    json += String(temperatureC, 2);
+    json += String(correctedTemperature, 2);
   } else {
     json += F("null");
   }
@@ -423,6 +481,9 @@ String escapeJson(const String& value) {
 }
 
 void handleStatusApi() {
+  const float temperatureOffset = getTemperatureOffsetFromRequest();
+  const float correctedTemperature = getCorrectedTemperature(temperatureOffset);
+
   char dateBuffer[11] = {};
   char timeBuffer[9] = {};
   const bool timeSynced = getFormattedDateTime(
@@ -439,7 +500,7 @@ void handleStatusApi() {
   json += sensorAvailable ? F("true") : F("false");
   json += F(",\"temperature\":");
   if (sensorAvailable) {
-    json += String(temperatureC, 2);
+    json += String(correctedTemperature, 2);
   } else {
     json += F("null");
   }
@@ -487,6 +548,8 @@ void setup() {
   Serial.println();
   Serial.println(F("================================"));
   Serial.println(F(" ESP8266 WLAN-Temperaturmodul"));
+  Serial.print(F(" Version: "));
+  Serial.println(VERSION);
   Serial.println(F("================================"));
 
   sensors.begin();
