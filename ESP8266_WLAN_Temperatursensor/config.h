@@ -1,8 +1,8 @@
 #pragma once
 
 // WLAN-Zugangsdaten
-constexpr char WIFI_SSID[] = "AVM-HOME";
-constexpr char WIFI_PASSWORD[] = "life#home#projects#2010";
+constexpr char WIFI_SSID[] = "";
+constexpr char WIFI_PASSWORD[] = "";
 constexpr char HOSTNAME[] = "esp8266-temp01";
 
 // Firmware-Version
